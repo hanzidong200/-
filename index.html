@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>清华大学咖啡消费地图</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
+        /* 地图容器降低层级，确保模态框能覆盖 */
+        .map-container { height: 55vh; width: 100%; z-index: 1; position: relative; }
+        /* 模态框背景需要高 z-index */
+        #detailModal { z-index: 2000 !important; }
+        .leaflet-popup { z-index: 1000; } /* 让弹窗低于模态框 */
+        .card { transition: all 0.2s ease; }
+        .card:active { transform: scale(0.98); }
+        .tag-btn.active { background-color: #8B2C7D; color: white; border-color: #8B2C7D; }
+        .sort-btn.active { background-color: #8B2C7D; color: white; border-color: #8B2C7D; }
+        .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #333; color: white; padding: 8px 16px; border-radius: 999px; font-size: 14px; z-index: 2100; opacity: 0; transition: opacity 0.3s; pointer-events: none; }
+        .toast.show { opacity: 1; }
+        .custom-marker {
+            background: #8B2C7D;
+            border-radius: 50%;
+            width: 30px;
+            height: 30px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 18px;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.2);
+            border: 2px solid white;
+        }
+    </style>
+</head>
+<body class="bg-gray-100">
+
+<div id="root" class="max-w-md mx-auto bg-white shadow-xl min-h-screen flex flex-col relative"></div>
+<div id="toast" class="toast"></div>
+
+<script>
+    // ---------- 咖啡店数据 (15家，GCJ-02 高德坐标) ----------
+    const coffeeShops = [
+        { id:1, name:"星巴克", location:"清华大学李文正馆", price:30, rating:4.5, tags:["办公学习","讨论"], specialCoffee:"红茶咖啡拿铁鸳鸯，焦糖玛奇朵", description:"图书馆旁，适合长时间办公", outlets:"有", crowdTemplate:"全天适中", lat:40.005616, lng:116.324099 },
+        { id:2, name:"瑞幸咖啡", location:"清芬园旁", price:18, rating:4.6, tags:["平价"], specialCoffee:"生椰拿铁，橙C美式", description:"早八救星，即拿即走", outlets:"无", crowdTemplate:"早8-10点、中午12点-1点半人多", lat:40.00555, lng:116.328234 },
+        { id:3, name:"瑞幸咖啡", location:"北体育馆", price:15, rating:4.0, tags:["平价"], specialCoffee:"生椰拿铁，橙C美式", description:"运动后补水站", outlets:"无", crowdTemplate:"下午2-4点较空", lat:40.007373, lng:116.332469 },
+        { id:4, name:"库迪咖啡", location:"C楼地下", price:9, rating:4.2, tags:["平价"], specialCoffee:"锡兰金杯鸳鸯拿铁，橙C美式", description:"性价比之王", outlets:"无", crowdTemplate:"全天适中", lat:40.009975, lng:116.32807 },
+        { id:5, name:"库迪咖啡", location:"观畴园", price:9, rating:4.2, tags:["平价"], specialCoffee:"锡兰金杯鸳鸯拿铁，橙C美式", description:"食堂饭后顺带", outlets:"无", crowdTemplate:"全天适中", lat:40.0069, lng:116.322438 },
+        { id:6, name:"Mini-co小咖咖啡", location:"C楼二层", price:14, rating:3.9, tags:["平价"], specialCoffee:"小桃气泡美式", description:"搭配贝果套餐", outlets:"无", crowdTemplate:"早上7-9点人多", lat:40.009873, lng:116.32802 },
+        { id:7, name:"清青咖啡", location:"观畴园旁", price:55, rating:4.6, tags:["讨论"], specialCoffee:"意大利浓缩，卡布奇诺", description:"正餐+咖啡", outlets:"少量", crowdTemplate:"晚餐时段人多", lat:40.006671, lng:116.3223 },
+        { id:8, name:"Times天好咖啡", location:"北体育馆", price:34, rating:4.1, tags:["平价"], specialCoffee:"茉莉鸳鸯拿铁，不止拿铁", description:"贝果好搭档", outlets:"无", crowdTemplate:"全天适中", lat:40.007608, lng:116.33294 },
+        { id:9, name:"拾年咖啡", location:"蒙民伟音乐厅旁", price:59, rating:4.5, tags:["办公学习","讨论"], specialCoffee:"桂花拿铁，相约拾年", description:"音乐厅旁有情调", outlets:"有", crowdTemplate:"全天适中，演出前人多", lat:40.00201, lng:116.328587 },
+        { id:10, name:"天投咖啡", location:"李兆基科技大楼", price:28, rating:4.2, tags:["办公学习"], specialCoffee:"油柑拿铁，阿芙佳朵", description:"科技楼内，安静适合办公", outlets:"少量", crowdTemplate:"下午人少", lat:39.997165, lng:116.32895 },
+        { id:11, name:"瑞幸咖啡", location:"公共管理学院", price:18, rating:4.6, tags:["平价"], specialCoffee:"生椰拿铁，橙C美式", description:"公管楼一层，即拿即走", outlets:"无", crowdTemplate:"上午课间人多", lat:39.998595, lng:116.331517 },
+        { id:12, name:"79吧咖啡", location:"建筑学院", price:24, rating:4.3, tags:["办公学习","讨论"], specialCoffee:"焦糖玛奇朵", description:"建筑学院内，有设计感", outlets:"少量", crowdTemplate:"午后人多", lat:39.999574, lng:116.333449 },
+        { id:13, name:"库迪咖啡", location:"南区天猫校园店", price:9, rating:4.2, tags:["平价"], specialCoffee:"锡兰金杯鸳鸯拿铁，橙C美式", description:"南区猫超，便宜快捷", outlets:"无", crowdTemplate:"饭点人多", lat:40.005391, lng:116.32931 },
+        { id:14, name:"麦咖啡", location:"澜园旁", price:28, rating:4.6, tags:["讨论"], specialCoffee:"麦咖啡TM奶铁，咖啡阿芙佳朵", description:"澜园食堂旁的麦当劳，适合快餐+咖啡", outlets:"少量", crowdTemplate:"全天人多", lat:39.998922, lng:116.324795 },
+        { id:15, name:"肯悦咖啡", location:"清西休闲长廊", price:27, rating:4.2, tags:["讨论"], specialCoffee:"黑金特浓生巧风味拿铁，红苹果热美式", description:"环境静谧，适合讨论", outlets:"少量", crowdTemplate:"下午茶时段人多", lat:40.007149, lng:116.323551 }
+    ];
+
+    // 全局状态
+    let currentTab = 'map';
+    let selectedTags = [];
+    let sortBy = null;
+    let showAll = false;
+    let userPosition = [40.0025, 116.3267];
+    let map = null;
+    let markersLayer = null;
+
+    // 收藏
+    let favorites = JSON.parse(localStorage.getItem('coffee_favorites') || '[]');
+    function saveFavorites() { localStorage.setItem('coffee_favorites', JSON.stringify(favorites)); }
+    function isFavorite(id) { return favorites.includes(id); }
+    function toggleFavorite(id) {
+        if (favorites.includes(id)) favorites = favorites.filter(fid => fid !== id);
+        else favorites.push(id);
+        saveFavorites();
+        refreshCurrentView();
+    }
+
+    function getDistance(lat1, lng1, lat2, lng2) {
+        const R = 6371;
+        const dLat = (lat2 - lat1) * Math.PI / 180;
+        const dLng = (lng2 - lng1) * Math.PI / 180;
+        const a = Math.sin(dLat/2)**2 + Math.cos(lat1 * Math.PI/180) * Math.cos(lat2 * Math.PI/180) * Math.sin(dLng/2)**2;
+        const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+        return R * c;
+    }
+
+    function getFilteredSortedShops() {
+        let shops = [...coffeeShops];
+        if (selectedTags.length > 0) {
+            shops = shops.filter(shop => selectedTags.some(tag => shop.tags.includes(tag)));
+        }
+        if (sortBy === 'rating') {
+            shops.sort((a,b) => b.rating - a.rating);
+        } else if (sortBy === 'distance') {
+            shops.sort((a,b) => {
+                const da = getDistance(userPosition[0], userPosition[1], a.lat, a.lng);
+                const db = getDistance(userPosition[0], userPosition[1], b.lat, b.lng);
+                return da - db;
+            });
+        }
+        return shops;
+    }
+
+    function getMapShops() {
+        const filtered = getFilteredSortedShops();
+        if (showAll) return filtered;
+        return filtered.slice(0, 3);
+    }
+
+    function updateMapMarkers() {
+        if (!markersLayer) return;
+        markersLayer.clearLayers();
+        const shopsToShow = getMapShops();
+        const coffeeIcon = L.divIcon({
+            html: '☕',
+            className: 'custom-marker',
+            iconSize: [30, 30],
+            popupAnchor: [0, -10]
+        });
+        shopsToShow.forEach(shop => {
+            const marker = L.marker([shop.lat, shop.lng], { icon: coffeeIcon }).addTo(markersLayer);
+            marker.bindPopup(`
+                <b>${shop.name}</b><br>${shop.location}<br>⭐ ${shop.rating}<br>
+                <button class="view-detail-btn bg-purple-600 text-white px-2 py-1 rounded text-xs mt-1" data-id="${shop.id}">查看详情</button>
+            `);
+            marker.on('popupopen', () => {
+                // 动态绑定按钮事件（因为popup中的DOM是后来生成的）
+                setTimeout(() => {
+                    const btn = document.querySelector(`.view-detail-btn[data-id="${shop.id}"]`);
+                    if (btn) {
+                        btn.onclick = (e) => {
+                            e.stopPropagation();
+                            showDetail(shop.id);
+                            map.closePopup(); // 关闭地图popup
+                        };
+                    }
+                }, 10);
+            });
+        });
+        document.getElementById('mapStatus').innerHTML = showAll ? `📍 共 ${shopsToShow.length} 家咖啡店` : `📍 展示最近 ${shopsToShow.length} 家 · 点击“查看全部”`;
+    }
+
+    function initMap() {
+        map = L.map('map').setView(userPosition, 16);
+        L.tileLayer('https://webrd02.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}', {
+            attribution: '&copy; <a href="https://www.amap.com/">高德地图</a>',
+            maxZoom: 18
+        }).addTo(map);
+        // 限制拖拽范围
+        const latMin = 39.996, latMax = 40.010;
+        const lngMin = 116.320, lngMax = 116.335;
+        const bounds = L.latLngBounds([[latMin, lngMin], [latMax, lngMax]]);
+        map.setMaxBounds(bounds);
+        map.on('drag', function() { map.panInsideBounds(bounds, { animate: false }); });
+        markersLayer = L.layerGroup().addTo(map);
+        updateMapMarkers();
+    }
+
+    function renderListView() {
+        const container = document.getElementById('listContainer');
+        const shops = getFilteredSortedShops();
+        if (!container) return;
+        if (shops.length === 0) {
+            container.innerHTML = '<div class="text-center text-gray-400 py-10">☕ 没有找到符合条件的咖啡馆</div>';
+            return;
+        }
+        container.innerHTML = shops.map(shop => {
+            const dist = getDistance(userPosition[0], userPosition[1], shop.lat, shop.lng).toFixed(2);
+            const isFav = isFavorite(shop.id);
+            return `
+                <div class="card bg-white rounded-xl shadow-sm border border-gray-100 p-3 flex gap-3 cursor-pointer" data-id="${shop.id}">
+                    <div class="flex-1">
+                        <div class="flex justify-between items-start">
+                            <h3 class="font-bold text-gray-800">${shop.name}</h3>
+                            <button class="fav-btn text-2xl leading-5 ${isFav ? 'text-red-500' : 'text-gray-300'}" data-id="${shop.id}">${isFav ? '❤️' : '🤍'}</button>
+                        </div>
+                        <p class="text-xs text-gray-500 mt-0.5">📍 ${shop.location} · 💰 ¥${shop.price} · ⭐ ${shop.rating}</p>
+                        <div class="flex flex-wrap gap-1 mt-1.5">
+                            ${shop.tags.map(t => `<span class="bg-gray-100 text-gray-600 text-xs px-2 py-0.5 rounded-full">${t}</span>`).join('')}
+                            <span class="bg-gray-100 text-gray-600 text-xs px-2 py-0.5 rounded-full">🔌 ${shop.outlets}</span>
+                            <span class="bg-gray-100 text-gray-600 text-xs px-2 py-0.5 rounded-full">📊 ${shop.crowdTemplate}</span>
+                        </div>
+                        ${sortBy === 'distance' ? `<p class="text-xs text-[#8B2C7D] mt-1">📏 距离 ${dist} km</p>` : ''}
+                    </div>
+                </div>
+            `;
+        }).join('');
+        document.querySelectorAll('#listContainer .card').forEach(card => {
+            card.addEventListener('click', (e) => {
+                if (e.target.classList.contains('fav-btn')) return;
+                const id = parseInt(card.dataset.id);
+                showDetail(id);
+            });
+        });
+        document.querySelectorAll('#listContainer .fav-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const id = parseInt(btn.dataset.id);
+                toggleFavorite(id);
+                renderListView();
+                if (currentTab === 'favorites') renderFavoritesView();
+            });
+        });
+    }
+
+    function renderFavoritesView() {
+        const container = document.getElementById('favoritesContainer');
+        const favoriteShops = coffeeShops.filter(s => favorites.includes(s.id));
+        if (favoriteShops.length === 0) {
+            container.innerHTML = '<div class="text-center text-gray-400 py-10">❤️ 暂无收藏，去地图或列表添加吧~</div>';
+            return;
+        }
+        container.innerHTML = favoriteShops.map(shop => {
+            const dist = getDistance(userPosition[0], userPosition[1], shop.lat, shop.lng).toFixed(2);
+            return `
+                <div class="card bg-white rounded-xl shadow-sm border border-gray-100 p-3 flex gap-3 cursor-pointer" data-id="${shop.id}">
+                    <div class="flex-1">
+                        <div class="flex justify-between items-start">
+                            <h3 class="font-bold text-gray-800">${shop.name}</h3>
+                            <button class="fav-btn text-2xl leading-5 text-red-500" data-id="${shop.id}">❤️</button>
+                        </div>
+                        <p class="text-xs text-gray-500 mt-0.5">📍 ${shop.location} · 💰 ¥${shop.price} · ⭐ ${shop.rating}</p>
+                        <div class="flex flex-wrap gap-1 mt-1.5">
+                            ${shop.tags.map(t => `<span class="bg-gray-100 text-gray-600 text-xs px-2 py-0.5 rounded-full">${t}</span>`).join('')}
+                            <span class="bg-gray-100 text-gray-600 text-xs px-2 py-0.5 rounded-full">🔌 ${shop.outlets}</span>
+                        </div>
+                        ${sortBy === 'distance' ? `<p class="text-xs text-[#8B2C7D] mt-1">📏 距离 ${dist} km</p>` : ''}
+                    </div>
+                </div>
+            `;
+        }).join('');
+        document.querySelectorAll('#favoritesContainer .card').forEach(card => {
+            card.addEventListener('click', (e) => {
+                if (e.target.classList.contains('fav-btn')) return;
+                const id = parseInt(card.dataset.id);
+                showDetail(id);
+            });
+        });
+        document.querySelectorAll('#favoritesContainer .fav-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const id = parseInt(btn.dataset.id);
+                toggleFavorite(id);
+                renderFavoritesView();
+                if (currentTab === 'list') renderListView();
+                if (currentTab === 'map') updateMapMarkers();
+            });
+        });
+    }
+
+    function showDetail(id) {
+        const shop = coffeeShops.find(s => s.id === id);
+        if (!shop) return;
+        const modal = document.getElementById('detailModal');
+        const contentDiv = document.getElementById('modalContent');
+        const dist = getDistance(userPosition[0], userPosition[1], shop.lat, shop.lng).toFixed(2);
+        contentDiv.innerHTML = `
+            <h2 class="text-xl font-bold text-gray-800">${shop.name}</h2>
+            <p class="text-gray-500 text-sm mt-1">📍 ${shop.location}</p>
+            <div class="flex items-center gap-2 mt-2">
+                <span class="bg-purple-100 text-purple-800 text-sm px-2 py-0.5 rounded-full">⭐ ${shop.rating}</span>
+                <span class="bg-gray-100 text-gray-700 text-sm px-2 py-0.5 rounded-full">💰 ¥${shop.price}/人</span>
+            </div>
+            <div class="mt-3 space-y-2 text-sm">
+                <p><span class="font-medium">🏷️ 标签：</span>${shop.tags.join('、')}</p>
+                <p><span class="font-medium">☕ 特色咖啡：</span>${shop.specialCoffee}</p>
+                <p><span class="font-medium">📝 描述：</span>${shop.description}</p>
+                <p><span class="font-medium">🔌 插座：</span>${shop.outlets}</p>
+                <p><span class="font-medium">👥 拥挤参考：</span>${shop.crowdTemplate}</p>
+                ${sortBy === 'distance' ? `<p class="text-[#8B2C7D]">📏 距离你 ${dist} 公里</p>` : ''}
+            </div>
+        `;
+        modal.classList.remove('hidden');
+        // 确保模态框在最上层
+        modal.style.zIndex = '2000';
+    }
+
+    function refreshCurrentView() {
+        if (currentTab === 'map') {
+            updateMapMarkers();
+        } else if (currentTab === 'list') {
+            renderListView();
+        } else if (currentTab === 'favorites') {
+            renderFavoritesView();
+        }
+        const sortDesc = document.getElementById('sortDescription');
+        if (sortDesc) {
+            if (sortBy === 'rating') sortDesc.innerText = '按评分从高到低';
+            else if (sortBy === 'distance') sortDesc.innerText = '按你当前位置计算距离';
+            else sortDesc.innerText = '未排序';
+        }
+        const filteredCount = getFilteredSortedShops().length;
+        showToast(`已筛选出 ${filteredCount} 家咖啡店`);
+    }
+
+    function showToast(msg) {
+        const toast = document.getElementById('toast');
+        toast.innerText = msg;
+        toast.classList.add('show');
+        setTimeout(() => toast.classList.remove('show'), 2000);
+    }
+
+    function requestLocation() {
+        if ("geolocation" in navigator) {
+            navigator.geolocation.getCurrentPosition(
+                (pos) => {
+                    userPosition = [pos.coords.latitude, pos.coords.longitude];
+                    if (map) map.setView(userPosition, 16);
+                    refreshCurrentView();
+                    showToast("定位成功");
+                },
+                () => {
+                    userPosition = [40.0025, 116.3267];
+                    refreshCurrentView();
+                    showToast("定位失败，使用校园中心");
+                }
+            );
+        } else {
+            userPosition = [40.0025, 116.3267];
+            refreshCurrentView();
+        }
+    }
+
+    function switchTab(tab) {
+        currentTab = tab;
+        const views = { map: 'mapView', list: 'listView', favorites: 'favoritesView' };
+        for (let key in views) {
+            const el = document.getElementById(views[key]);
+            if (key === tab) {
+                el.style.visibility = 'visible';
+                el.classList.remove('hidden');
+            } else {
+                el.style.visibility = 'hidden';
+                el.classList.add('hidden');
+            }
+        }
+        if (tab === 'map') updateMapMarkers();
+        if (tab === 'list') renderListView();
+        if (tab === 'favorites') renderFavoritesView();
+        document.querySelectorAll('.nav-btn').forEach(btn => {
+            if (btn.dataset.nav === tab) btn.classList.add('nav-active', 'bg-[#8B2C7D]', 'text-white');
+            else btn.classList.remove('nav-active', 'bg-[#8B2C7D]', 'text-white');
+        });
+    }
+
+    // 页面启动
+    window.onload = () => {
+        const root = document.getElementById('root');
+        root.innerHTML = `
+            <div class="bg-gradient-to-r from-[#8B2C7D] to-[#B0509E] px-4 pt-10 pb-3 text-white">
+                <h1 class="text-lg font-bold">☕ 清华咖啡地图</h1>
+                <p class="text-xs text-white/70 mt-0.5">发现校园里的每一杯好咖啡</p>
+            </div>
+            <div class="px-4 pt-3 pb-2 bg-white border-b border-gray-100">
+                <div class="mb-2">
+                    <div class="text-xs text-gray-500 mb-1">🎯 按场景筛选</div>
+                    <div class="flex gap-2">
+                        <button data-tag="平价" class="tag-btn px-3 py-1.5 text-sm rounded-full border border-gray-300 bg-gray-50 text-gray-700 transition">💰 平价</button>
+                        <button data-tag="办公学习" class="tag-btn px-3 py-1.5 text-sm rounded-full border border-gray-300 bg-gray-50 text-gray-700 transition">📚 办公学习</button>
+                        <button data-tag="讨论" class="tag-btn px-3 py-1.5 text-sm rounded-full border border-gray-300 bg-gray-50 text-gray-700 transition">💬 讨论</button>
+                    </div>
+                    <div class="text-[10px] text-gray-400 mt-1">可同时选择多个场景</div>
+                </div>
+                <div class="border-t border-gray-100 my-2"></div>
+                <div>
+                    <div class="text-xs text-gray-500 mb-1">📊 排序方式</div>
+                    <div class="flex gap-2">
+                        <button data-sort="rating" class="sort-btn px-3 py-1.5 text-sm rounded-full border border-gray-300 bg-gray-50 text-gray-700 transition">⭐ 评分优先</button>
+                        <button data-sort="distance" class="sort-btn px-3 py-1.5 text-sm rounded-full border border-gray-300 bg-gray-50 text-gray-700 transition">📍 距离最近</button>
+                    </div>
+                    <div id="sortDescription" class="text-[10px] text-[#8B2C7D] mt-1">未排序</div>
+                </div>
+            </div>
+            <div class="flex-1 relative overflow-hidden">
+                <div id="mapView" class="view-container absolute inset-0 flex flex-col" style="visibility: visible;">
+                    <div id="map" class="map-container w-full"></div>
+                    <div class="flex justify-between items-center p-2 bg-white border-t">
+                        <button id="viewAllBtn" class="text-sm text-[#8B2C7D] font-medium">查看全部</button>
+                        <span id="mapStatus" class="text-xs text-gray-500">📍 正在获取位置...</span>
+                    </div>
+                </div>
+                <div id="listView" class="view-container absolute inset-0 bg-white overflow-auto hidden" style="visibility: hidden;">
+                    <div id="listContainer" class="p-3 space-y-3"></div>
+                </div>
+                <div id="favoritesView" class="view-container absolute inset-0 bg-white overflow-auto hidden" style="visibility: hidden;">
+                    <div id="favoritesContainer" class="p-3 space-y-3"></div>
+                </div>
+            </div>
+            <div class="flex border-t bg-white">
+                <button data-nav="map" class="nav-btn flex-1 py-3 text-center text-sm font-medium flex flex-col items-center gap-0.5 transition text-gray-500"><span class="text-xl">🗺️</span><span>地图</span></button>
+                <button data-nav="list" class="nav-btn flex-1 py-3 text-center text-sm font-medium flex flex-col items-center gap-0.5 transition text-gray-500"><span class="text-xl">📋</span><span>列表</span></button>
+                <button data-nav="favorites" class="nav-btn flex-1 py-3 text-center text-sm font-medium flex flex-col items-center gap-0.5 transition text-gray-500"><span class="text-xl">❤️</span><span>我的</span></button>
+            </div>
+            <div id="detailModal" class="fixed inset-0 bg-black/50 flex items-center justify-center z-50 hidden transition-all" style="z-index: 2000;">
+                <div class="bg-white rounded-2xl w-[90%] max-w-sm max-h-[85vh] overflow-y-auto p-5 shadow-2xl">
+                    <div id="modalContent"></div>
+                    <button id="closeModal" class="mt-4 w-full bg-gray-100 py-2 rounded-full text-gray-700 font-medium">关闭</button>
+                </div>
+            </div>
+        `;
+
+        initMap();
+        requestLocation();
+
+        document.querySelectorAll('.tag-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const tag = btn.dataset.tag;
+                if (selectedTags.includes(tag)) selectedTags = selectedTags.filter(t => t !== tag);
+                else selectedTags.push(tag);
+                document.querySelectorAll('.tag-btn').forEach(b => {
+                    if (selectedTags.includes(b.dataset.tag)) b.classList.add('active');
+                    else b.classList.remove('active');
+                });
+                refreshCurrentView();
+            });
+        });
+
+        const ratingBtn = document.querySelector('[data-sort="rating"]');
+        const distBtn = document.querySelector('[data-sort="distance"]');
+        ratingBtn.addEventListener('click', () => {
+            if (sortBy === 'rating') sortBy = null;
+            else { sortBy = 'rating'; if (sortBy === 'distance') sortBy = 'rating'; }
+            updateSortUI();
+            refreshCurrentView();
+        });
+        distBtn.addEventListener('click', () => {
+            if (sortBy === 'distance') sortBy = null;
+            else { sortBy = 'distance'; if (sortBy === 'rating') sortBy = 'distance'; }
+            updateSortUI();
+            refreshCurrentView();
+        });
+        function updateSortUI() {
+            if (sortBy === 'rating') { ratingBtn.classList.add('active'); distBtn.classList.remove('active'); }
+            else if (sortBy === 'distance') { distBtn.classList.add('active'); ratingBtn.classList.remove('active'); }
+            else { ratingBtn.classList.remove('active'); distBtn.classList.remove('active'); }
+            const sortDesc = document.getElementById('sortDescription');
+            if (sortDesc) {
+                if (sortBy === 'rating') sortDesc.innerText = '按评分从高到低';
+                else if (sortBy === 'distance') sortDesc.innerText = '按你当前位置计算距离';
+                else sortDesc.innerText = '未排序';
+            }
+        }
+
+        const viewAllBtn = document.getElementById('viewAllBtn');
+        viewAllBtn.addEventListener('click', () => {
+            showAll = !showAll;
+            viewAllBtn.textContent = showAll ? '只看最近3家' : '查看全部';
+            updateMapMarkers();
+        });
+
+        document.querySelectorAll('.nav-btn').forEach(btn => {
+            btn.addEventListener('click', () => switchTab(btn.dataset.nav));
+        });
+        switchTab('map');
+
+        // 关闭模态框事件
+        const modal = document.getElementById('detailModal');
+        const closeBtn = document.getElementById('closeModal');
+        closeBtn.onclick = () => modal.classList.add('hidden');
+        modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.add('hidden'); });
+    };
+</script>
+</body>
+</html>
